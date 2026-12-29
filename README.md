@@ -45,6 +45,10 @@ OpenAI-compatible API key). It is a measurement of the **judge in isolation on a
 small constructed set**, not a claim about end-to-end fabrication rates in
 production. Forty-four cases is modest; treat the figures as indicative.
 
+These figures were measured before the changes in 0.1.2 (denial handling,
+stricter word grounding, a larger token limit for the judge) and have not been
+re-measured since.
+
 ---
 
 ## What it does
@@ -65,8 +69,12 @@ Four cooperating pieces:
    cannot be silently re-introduced later. A correction, once made, stays made.
 
 4. **The grounding audit.** After a reply, a cheap pattern detector finds
-   memory-claims ("you mentioned…", "I remember that you…"); each is then checked
-   by an LLM grounding judge against actual stored memory. Unsupported claims are
+   memory-claims ("you mentioned…", "I remember that you…"), skipping honest
+   denials ("I don't remember that you told me this"), questions ("Have you told
+   me your name?") and conditionals ("If you told me…"). A claim passes the free
+   check only if it shares at least two distinct content words with a single
+   stored fact or recent message (simple plurals match). The rest are meant for
+   an LLM grounding judge, which checks them against stored memory. Unsupported claims are
    surfaced — not silently rewritten — so a human stays the authority.
 
 The deterministic pieces (provenance, gate, tombstones, the claim detector) have
@@ -132,8 +140,12 @@ recent = ["what should I do this weekend?"]
 
 flagged = audit_reply(reply, memory_texts, recent)
 # -> [{'phrase': 'i remember that', 'sentence': '... skydiving together!'}]
-# Empty list means no fabricated memory-claims were detected.
+# Empty list means no memory-claim needs checking.
 ```
+
+A flagged claim is not proven false: word overlap could not confirm it, so pass
+it to the judge. True claims worded differently from the stored fact, or with
+only one content word ("You told me about your dog"), are flagged too.
 
 For the LLM-backed judge directly:
 
@@ -151,6 +163,19 @@ grounded, reason = judge_claim(
 # grounded == True
 ```
 
+If the judge fails (no client, call error, empty or unusable reply), `grounded`
+is also `True`, the safe default. To tell that apart from a real verdict:
+
+```python
+from mistikguard.audit_judge import judge_claim_detailed
+
+result = judge_claim_detailed(client, "model-name", claim, memory_texts, recent)
+result.status   # "supported", "unsupported" or "failed"
+```
+
+Both functions take `max_tokens` (default 1000). Raise it if a reasoning model
+uses up the limit before it answers.
+
 ---
 
 ## What it does *not* do
@@ -164,6 +189,14 @@ In the spirit of being honest about its limits:
 - **The claim detector is pattern-based.** A fabrication phrased in a
   sufficiently novel way can slip the first stage. Coverage is an expanding
   approximation, not a complete solution; the upstream gate is the deeper net.
+- **Direct assertions are not detected.** The detector looks for memory phrases.
+  A bare statement such as "Your sister's name is Olia" contains none, so it is
+  never checked, even if it is invented. The same goes for "You have a dog":
+  "you have a" is too common in ordinary speech to count as a memory phrase.
+  "I remember you have a dog" is detected.
+- **Word overlap is not understanding.** A claim that shares two words with a
+  stored fact passes without reaching the judge, even if it adds an invented
+  detail or contradicts that fact.
 - **The judge borrows intelligence it does not own.** The grounding decision is
   made by whatever LLM you point it at. Mistikguard's contribution is the
   structure and discipline around the model, not model capability.
@@ -230,5 +263,5 @@ companion. See [NOTICE](NOTICE) for attribution.
 
 ## Status
 
-Alpha (0.1.0). The core is extracted, generalized, tested, and benchmarked.
+Alpha (0.1.2). The core is extracted, generalized, tested, and benchmarked.
 APIs may change.
