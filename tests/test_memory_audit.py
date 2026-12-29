@@ -60,6 +60,6 @@ def test_words_in_a_denied_clause_do_not_ground_the_other_claim():
 
 
 def test_overlapping_denials_do_not_swallow_the_next_clause():
-    reply = ("I don't think you never told me about Rome, "
-             "but you told me your sister dances.")
+    reply = ("I don't think you never told me about Rome or Oslo or Paris, "
+             "but you said Olia dances.")
     assert len(audit.audit_reply(reply, [], [])) == 1
