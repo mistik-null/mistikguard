@@ -26,20 +26,81 @@ _CLAIM_PATTERNS = [
     r"i (?:remember|recall) the \w+",
 ]
 
+# ── Denials ──
+# "I don't remember that you told me this" contains the words "you told me" but
+# claims no memory. A denial covers the text from its negation to the end of its
+# clause, so a claim made in another clause of the same sentence still counts.
+_ADVERB = r"(?:(?:really|actually|honestly|currently|even|ever|yet|quite|specifically) )*"
+_NOT = r"(?:do not|don't|did not|didn't|cannot|can not|can't|could not|couldn't)"
+
+# What is denied must follow directly. "I don't remember the trip you told me
+# about" and "I don't remember when you told me" still claim the telling.
+_DENIED_CONTENT = (r"(?:(?:that|if|whether|ever) )?"
+                   r"(?:you|we|us|any|anything|ever)\b")
+
+_DENIAL_PATTERNS = [
+    # "I don't remember / think / know (that) you ..."
+    rf"\bi {_ADVERB}{_NOT} {_ADVERB}(?:seem to )?"
+    rf"(?:remember|recall|think|believe|know) {_DENIED_CONTENT}",
+    # "I'm not sure (if) you ..."
+    rf"\bi(?:'m| am) {_ADVERB}(?:not (?:sure|certain|aware)|unsure) {_DENIED_CONTENT}",
+    # "I have no memory of you ...", "I don't have any record that you ..."
+    rf"\b(?:i have no|i {_NOT} have (?:any|a)|there(?:'s| is) no) "
+    rf"(?:memory|memories|record|recollection) (?:of |about )?{_DENIED_CONTENT}",
+    # "You haven't told me ...", "You never mentioned ..."
+    rf"\byou {_ADVERB}(?:have not|haven't|had not|hadn't|did not|didn't|(?:have |'ve )?never) "
+    rf"{_ADVERB}(?:told|tell|mentioned|mention|said|say|shared|share)\b",
+    # "We didn't talk about ...", "We never went to ..."
+    rf"\b(?:we|you and i) {_ADVERB}(?:have not|haven't|had not|hadn't|did not|didn't|(?:have )?never) "
+    rf"{_ADVERB}(?:talked|talk|spoken|spoke|speak|discussed|discuss|gone|went|go|met|meet|seen|saw|see)\b",
+]
+
+# Where a clause, and so the reach of a denial, ends.
+_CLAUSE_END = re.compile(
+    r"[,;:()\u2013\u2014]| - |\b(?:but|however|though|although|yet|because|since|while|whereas|"
+    r"when|where|why|how|what|who)\b|\band (?=(?:you|we|i)\b)")
+
+def _fold_apostrophes(text):
+    """Typographic to plain apostrophes. Keeps the length, so offsets stay valid."""
+    return text.replace("\u2019", "'").replace("\u2018", "'")
+
+def _denied_spans(low):
+    """(start, end) offsets of the denied clauses in a lower-cased sentence."""
+    spans = []
+    for pat in _DENIAL_PATTERNS:
+        for m in re.finditer(pat, low):
+            end = _CLAUSE_END.search(low, m.end())
+            spans.append((m.start(), end.start() if end else len(low)))
+    return spans
+
+def _find_claim(low):
+    """First claim phrase that is not part of a denial, or None."""
+    denied = _denied_spans(low)
+    for pat in _CLAIM_PATTERNS:
+        for m in re.finditer(pat, low):
+            if not any(m.start() < end and start < m.end() for start, end in denied):
+                return m.group(0)
+    return None
+
 def detect_memory_claims(reply: str):
-    """Return list of (matched_phrase, surrounding_sentence) for memory-claims in the reply."""
+    """Return list of (matched_phrase, surrounding_sentence) for memory-claims in the reply.
+    Denials ("I don't remember that you told me this") are not memory-claims."""
     claims = []
     if not reply:
         return claims
     sentences = re.split(r'(?<=[.!?])\s+', reply)
     for sent in sentences:
-        low = sent.lower()
-        for pat in _CLAIM_PATTERNS:
-            m = re.search(pat, low)
-            if m:
-                claims.append((m.group(0), sent.strip()))
-                break
+        phrase = _find_claim(_fold_apostrophes(sent.lower()))
+        if phrase:
+            claims.append((phrase, sent.strip()))
     return claims
+
+def _without_denials(sentence):
+    """Lower-cased sentence with its denied clauses removed."""
+    low = _fold_apostrophes(sentence.lower())
+    for start, end in _denied_spans(low):
+        low = low[:start] + " " * (end - start) + low[end:]  # keep offsets valid
+    return low
 
 def _normalize(text):
     return re.sub(r'[^a-z0-9 ]', '', text.lower())
@@ -52,7 +113,7 @@ def claim_is_grounded(claim_sentence: str, memory_texts: list, recent_user_msgs:
         return True  # nothing to flag
     memory_texts = memory_texts or []
     recent_user_msgs = recent_user_msgs or []
-    claim_norm = _normalize(claim_sentence)
+    claim_norm = _normalize(_without_denials(claim_sentence))
     stop = set("you i me my your we us the a an is are was were that this it to of and "
                "mentioned told said shared remember when last time earlier before previously "
                "have has about used talked spoke discussed as".split())
