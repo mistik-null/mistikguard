@@ -92,3 +92,64 @@ def test_weak_overlap_is_flagged_for_the_judge(claim, memory):
 def test_two_shared_words_ground_a_claim_across_simple_plurals(claim, memory):
     assert audit.audit_reply(claim, memory, []) == []
     assert audit.audit_reply(claim, [], memory) == []
+
+
+# ---- Ordinary sentences, questions and conditionals are not memory-claims ----
+
+@pytest.mark.parametrize("reply", [
+    "You have a few options: almonds or apples.",
+    "You have a lovely way of putting things.",
+    "Before you start, preheat the oven.",
+])
+def test_ordinary_sentence_is_not_a_claim(reply):
+    assert audit.detect_memory_claims(reply) == []
+
+
+@pytest.mark.parametrize("reply", [
+    "Have you told me your name?",
+    "Sorry, have you ever mentioned a sister?",
+    "What have you told me about your job?",
+    "Have you told me you used to dance?",
+    "Have we met?",
+    "Do I remember you?",
+])
+def test_question_about_the_past_is_not_a_claim(reply):
+    assert audit.detect_memory_claims(reply) == []
+
+
+@pytest.mark.parametrize("reply", [
+    "If you told me your sister's name, I could remember it.",
+    "I could remember it if you told me your sister's name.",
+    "If you had told me you used to dance, I would know.",
+    "I wonder whether you mentioned a sister.",
+    "If you had a dog, you would walk more.",
+])
+def test_conditional_is_not_a_claim(reply):
+    assert audit.detect_memory_claims(reply) == []
+
+
+@pytest.mark.parametrize("reply", [
+    "I remember you have a dog.",
+    "You told me you have a brother.",
+    "Before, you said you live in Rome.",
+    "If I'm right, you told me you live in Rome.",
+    "You told me you moved to Rome, didn't you?",
+    "You told me you moved to Rome?",
+    "Before you moved, you told me you live in Rome.",
+    "Have you told me your name, or was it Olia, as you said?",
+    "Do you remember when you told me about Rome?",             # presupposes telling
+    "Why did you tell me you used to dance?",
+    "How is the dog you told me about?",
+    "If you told me your name, I forgot it, but you said you live in Rome.",
+    "If you remember, you told me you live in Rome.",
+    "If you remember you told me you live in Rome.",
+    "Not only have you told me about Rome, you said you live there.",
+])
+def test_real_claims_survive_the_narrowing(reply):
+    assert [f["sentence"] for f in audit.audit_reply(reply, [], [])] == [reply]
+    assert len(audit.audit_reply(reply, ["User likes tea"], [])) == 1
+
+
+def test_words_in_a_conditional_do_not_ground_the_other_claim():
+    reply = "If you told me about your peanut allergy, fine, but you said Olia dances."
+    assert len(audit.audit_reply(reply, ["User has a peanut allergy"], [])) == 1

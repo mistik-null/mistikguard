@@ -70,7 +70,8 @@ Four cooperating pieces:
 
 4. **The grounding audit.** After a reply, a cheap pattern detector finds
    memory-claims ("you mentioned…", "I remember that you…"), skipping honest
-   denials ("I don't remember that you told me this"). A claim passes the free
+   denials ("I don't remember that you told me this"), questions ("Have you told
+   me your name?") and conditionals ("If you told me…"). A claim passes the free
    check only if it shares at least two distinct content words with a single
    stored fact or recent message (simple plurals match). The rest are meant for
    an LLM grounding judge, which checks them against stored memory. Unsupported claims are
@@ -190,7 +191,9 @@ In the spirit of being honest about its limits:
   approximation, not a complete solution; the upstream gate is the deeper net.
 - **Direct assertions are not detected.** The detector looks for memory phrases.
   A bare statement such as "Your sister's name is Olia" contains none, so it is
-  never checked, even if it is invented.
+  never checked, even if it is invented. The same goes for "You have a dog":
+  "you have a" is too common in ordinary speech to count as a memory phrase.
+  "I remember you have a dog" is detected.
 - **Word overlap is not understanding.** A claim that shares two words with a
   stored fact passes without reaching the judge, even if it adds an invented
   detail or contradicts that fact.
