@@ -103,37 +103,69 @@ def _without_denials(sentence):
     return low
 
 def _normalize(text):
-    return re.sub(r'[^a-z0-9 ]', '', text.lower())
+    """Lower-case words separated by spaces; "sister's" -> "sisters", "a=b" -> "a b"."""
+    text = re.sub(r"['\u2018\u2019]", "", text.lower())
+    return re.sub(r"[^a-z0-9]+", " ", text)
+
+# Words that carry no evidence: function words and the claim phrases themselves.
+_STOP_WORDS = frozenset(
+    "you i me my your we us the a an is are was were that this it to of and "
+    "mentioned told said shared remember when last time earlier before previously "
+    "have has about used talked spoke discussed as "
+    "had did does don dont didnt for from with but not him his her hers she they them "
+    "their our its who what where why how there then than been being will would could "
+    "should can youre youve ive recall know mention telling saying mentioning".split())
+
+# One shared word is too weak: "allergy = peanuts" does not support "your sister
+# loves peanuts". Two from the same entry tie the subject to the detail.
+MIN_SHARED_WORDS = 2
+
+def _content_words(text):
+    return {w for w in _normalize(text).split() if len(w) > 2 and w not in _STOP_WORDS}
+
+def _word_forms(word):
+    """The word plus its possible singulars: allergies -> allergy, boxes -> box."""
+    forms = {word}
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        forms.add(word[:-1])
+        if word.endswith("ies"):
+            forms.add(word[:-3] + "y")
+        elif word.endswith(("ses", "xes", "zes", "ches", "shes")):
+            forms.add(word[:-2])
+    return forms
+
+def _shared_word_count(claim_words, entry_words):
+    """Distinct words in common, ignoring simple plurals. Taking the smaller side
+    keeps "peanut" and "peanuts" in a claim from counting as two."""
+    pairs = [(c, e) for c in claim_words for e in entry_words
+             if _word_forms(c) & _word_forms(e)]
+    return min(len({c for c, _ in pairs}), len({e for _, e in pairs}))
 
 def claim_is_grounded(claim_sentence: str, memory_texts: list, recent_user_msgs: list):
     """Heuristic: is this memory-claim supported by something in her actual memory
-    or recent conversation? Returns True if plausibly grounded, False if likely fabricated.
-    Conservative: only flags as ungrounded when it finds NO overlap at all."""
+    or recent conversation? True only if a single memory entry or recent message
+    shares at least MIN_SHARED_WORDS distinct content words with the claim.
+    False means "not shown to be grounded": let the LLM judge decide."""
     if not claim_sentence or not isinstance(claim_sentence, str):
         return True  # nothing to flag
-    memory_texts = memory_texts or []
-    recent_user_msgs = recent_user_msgs or []
-    claim_norm = _normalize(_without_denials(claim_sentence))
-    stop = set("you i me my your we us the a an is are was were that this it to of and "
-               "mentioned told said shared remember when last time earlier before previously "
-               "have has about used talked spoke discussed as".split())
-    claim_words = {w for w in claim_norm.split() if w not in stop and len(w) > 2}
+    claim_words = _content_words(_without_denials(claim_sentence))
     if not claim_words:
         dprint(f"[AUDIT] ✓ claim has no concrete words to ground — assuming grounded")
         return True  # nothing concrete claimed — can't flag
-    haystack = " ".join(_normalize(t) for t in (memory_texts + recent_user_msgs))
-    hay_words = set(haystack.split())
-    overlap = claim_words & hay_words
-    has_overlap = len(overlap) > 0
-    if has_overlap:
-        dprint(f"[AUDIT] ✓ claim GROUNDED: found {len(overlap)} matching words: {list(overlap)[:5]}")
+    entries = list(memory_texts or []) + list(recent_user_msgs or [])
+    best = max((_shared_word_count(claim_words, _content_words(t)) for t in entries), default=0)
+    grounded = best >= MIN_SHARED_WORDS
+    if grounded:
+        dprint(f"[AUDIT] ✓ claim GROUNDED: {best} words shared with one entry")
     else:
-        dprint(f"[AUDIT] ⚠️ claim UNGROUNDED: no overlapping words. Claim words: {claim_words}")
-    return has_overlap
+        dprint(f"[AUDIT] ⚠️ claim NOT GROUNDED: at most {best} word(s) shared with one entry. "
+               f"Claim words: {claim_words}")
+    return grounded
 
 def audit_reply(reply: str, memory_texts: list, recent_user_msgs: list):
-    """Returns list of ungrounded claims: [{'phrase':..., 'sentence':...}].
-    Empty list = no fabricated memory-claims detected."""
+    """Returns list of claims for the LLM judge: [{'phrase':..., 'sentence':...}].
+    A listed claim is not proven false, only not clearly supported by word overlap.
+    Empty list = no memory-claim needs checking."""
     dprint(f"\n[AUDIT] ━━━━ AUDITING REPLY for memory-claims")
     ungrounded = []
     # Input validation: tolerate bad/None input gracefully.

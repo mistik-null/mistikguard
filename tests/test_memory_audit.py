@@ -63,3 +63,32 @@ def test_overlapping_denials_do_not_swallow_the_next_clause():
     reply = ("I don't think you never told me about Rome or Oslo or Paris, "
              "but you said Olia dances.")
     assert len(audit.audit_reply(reply, [], [])) == 1
+
+
+# ---- Grounding: two distinct content words from ONE memory entry ----
+
+@pytest.mark.parametrize("claim, memory", [
+    ("You told me your sister loves peanuts.", ["allergy = peanuts"]),
+    # the two words must come from the same entry, not from unrelated ones
+    ("You told me your sister loves peanuts.", ["allergy = peanuts", "sister = Olia"]),
+    # function words are not evidence
+    ("You told me about dinner with them for Easter.", ["User was out with them for work"]),
+    # one word in two forms is still one word
+    ("You said peanuts, peanut butter, everything.", ["allergy = peanuts"]),
+])
+def test_weak_overlap_is_flagged_for_the_judge(claim, memory):
+    assert [f["sentence"] for f in audit.audit_reply(claim, memory, [])] == [claim]
+    assert len(audit.audit_reply(claim, [], memory)) == 1       # same for recent messages
+
+
+@pytest.mark.parametrize("claim, memory", [
+    ("You told me about your peanut allergy.", ["allergy = peanuts"]),
+    ("You told me about your peanut allergy.", ["allergy=peanuts"]),
+    ("You told me about your peanut-allergy.", ["allergy = peanuts"]),
+    ("You mentioned your allergies to peanuts.", ["peanut allergy"]),
+    ("You mentioned the boxes of peaches.", ["User keeps a peach box"]),
+    ("You mentioned your horse movies.", ["User films horses for a movie"]),
+])
+def test_two_shared_words_ground_a_claim_across_simple_plurals(claim, memory):
+    assert audit.audit_reply(claim, memory, []) == []
+    assert audit.audit_reply(claim, [], memory) == []
